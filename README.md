@@ -41,7 +41,7 @@
 
 - **索引**是会话日志的派生缓存，日志仍是唯一事实来源。语料来自 `ctx.sessions`（在线）与 `ctx.sessionPersistence`（已存储）。在线会话只追加扫描其间新增的事件；已存储会话仅在持久化 revision 变化时才重读，每次并发 4 个。会话标题就在它自己的日志里，因此不需要二次读取。
 - **读取**：在线会话直接读内存日志；已存储会话经 `ctx.sessionQuery.observeSession()` 读取，重放与校验方式与恢复会话一致。
-- **浏览器入口**：面板读取 `/api/super-search` 与 `/api/super-search/workspaces`；Host 两者都经 `ctx.connection.admit()` 放行，与应用其余部分使用同一套浏览器鉴权。两者都是精确路由，不会遮蔽共享 `/api` 通道上的其他路径。
+- **浏览器入口**：面板读取 `/api/super-search` 与 `/api/super-search/workspaces`；两条路由都声明 `auth: 'required'`，由 DSH 0.3 的 `webServer` 统一完成鉴权并把 `peer` 传入 handler（0.2 则由 handler 调用 `ctx.connection.admit()` 回退），与应用其余部分使用同一套浏览器鉴权。两者都是精确路由，不会遮蔽共享 `/api` 通道上的其他路径。
 
 ### 安装
 
@@ -51,13 +51,13 @@
 
 ```bash
 # 智能体
-plugin_manager install_bundle target=git+https://github.com/pengfeis/dsh-super-search.git#v1.1.2
+plugin_manager install_bundle target=git+https://github.com/pengfeis/dsh-super-search.git#v1.1.3
 
 # 命令行
 dsh plugin --profile <profile> add git+https://github.com/pengfeis/dsh-super-search.git
 ```
 
-`v1.1.2` Release 还附带 `dsh-super-search-1.1.2.tgz` 及其 sha256，便于离线安装。
+`v1.1.3` Release 还附带 `dsh-super-search-1.1.3.tgz` 及其 sha256，便于离线安装。
 
 ### 测试
 
@@ -70,6 +70,9 @@ node test/index.test.mjs <session.jsonl> [...]
 
 # 浏览器侧（无 DOM）
 node test/client.test.mjs
+
+# Host 路由：0.3 的 WebServer Peer 契约与 0.2 的回退
+node test/routes.test.mjs
 ```
 
 会话日志位于 `$DSH_HOME/sessions/<工作区>/<会话 id>/session.v4.jsonl.zstd`，用 `zstd -dc` 解压。
@@ -171,10 +174,12 @@ workspace-authority model; pass `workspace: "all"` to reach every workspace.
   through `ctx.sessionQuery.observeSession()`, which replays and validates the
   log the same way resume does.
 - **Browser entry point.** The palette reads `/api/super-search` and
-  `/api/super-search/workspaces`; the Host admits both through
-  `ctx.connection.admit()`, so they carry the same browser authentication as the
-  rest of the application surface. The routes are exact matches, so they never
-  shadow the shared `/api` channel for other paths.
+  `/api/super-search/workspaces`; both routes declare `auth: 'required'`. DSH 0.3
+  authenticates them centrally in the WebServer and hands the selected `peer`
+  to the handler, while DSH 0.2 falls back to `ctx.connection.admit()` inside
+  the handler, so they carry the same browser authentication as the rest of
+  the application surface. The routes are exact matches, so they never shadow
+  the shared `/api` channel for other paths.
 
 ### Install
 
@@ -187,13 +192,13 @@ From this repository, either paste the URL in that dialog or use a package spec:
 
 ```bash
 # agent tool
-plugin_manager install_bundle target=git+https://github.com/pengfeis/dsh-super-search.git#v1.1.2
+plugin_manager install_bundle target=git+https://github.com/pengfeis/dsh-super-search.git#v1.1.3
 
 # CLI
 dsh plugin --profile <profile> add git+https://github.com/pengfeis/dsh-super-search.git
 ```
 
-The `v1.1.2` release also carries `dsh-super-search-1.1.2.tgz` and its sha256 for
+The `v1.1.3` release also carries `dsh-super-search-1.1.3.tgz` and its sha256 for
 offline installs.
 
 ### Tests
@@ -207,6 +212,9 @@ node test/index.test.mjs <session.jsonl> [...]
 
 # the browser half without a DOM
 node test/client.test.mjs
+
+# Host routes: the 0.3 WebServer Peer contract and the 0.2 fallback
+node test/routes.test.mjs
 ```
 
 A session log lives under `$DSH_HOME/sessions/<workspace>/<session-id>/` as

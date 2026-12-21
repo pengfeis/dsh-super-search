@@ -742,18 +742,63 @@ export function apply(ctx, config = {}) {
   })
 
   ctx.inject(['webServer', 'connection'], (webCtx) => {
-    webCtx.effect(() => webCtx.webServer.register({
-      kind: 'exact',
-      path: SEARCH_PATH,
-      handler: async (req, res) => {
+    /**
+     * Whether one route request has been admitted.
+     *
+     * DSH 0.3 authenticates a declared route centrally and passes the selected
+     * Peer as the handler's third argument; repeating `connection.admit()` on
+     * that normalized request throws, which the WebServer reports as HTTP 400.
+     * DSH 0.2 has no such admission and leaves the Peer undefined, so that
+     * older contract keeps its explicit admission.
+     *
+     * @param {any} req - the route request.
+     * @param {any} res - the route response.
+     * @param {any} peer - the WebServer-selected Peer, when the carrier supplies one.
+     * @returns {boolean} whether the handler should continue.
+     */
+    function admitted(req, res, peer) {
+      if (peer !== undefined) return true
+      if (typeof webCtx.webServer.authorize === 'function') {
+        res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+        res.end('unauthorized')
+        return false
+      }
+      try {
         const admission = webCtx.connection.admit(req)
         if ('rejection' in admission) {
           res.writeHead(admission.rejection, { 'content-type': 'text/plain; charset=utf-8' })
           res.end(admission.rejection === 401 ? 'unauthorized' : 'forbidden')
-          return
+          return false
         }
+        return true
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+        return false
+      }
+    }
+
+    /**
+     * Read the request URL from either carrier shape.
+     *
+     * DSH 0.3 normalizes the request and hands the handler a URL object; DSH
+     * 0.2 hands over the raw Node request whose `url` is a string.
+     *
+     * @param {any} req - the route request.
+     * @returns {URL} the parsed URL.
+     */
+    function requestUrl(req) {
+      return req?.url instanceof URL ? new URL(req.url.href) : new URL(req?.url ?? '/', 'http://localhost')
+    }
+
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: SEARCH_PATH,
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!admitted(req, res, peer)) return
         try {
-          const url = new URL(req.url ?? '/', 'http://localhost')
+          const url = requestUrl(req)
           const limit = Number.parseInt(url.searchParams.get('limit') ?? '', 10)
           const result = await search({
             query: url.searchParams.get('q') ?? '',
@@ -764,23 +809,26 @@ export function apply(ctx, config = {}) {
           res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
           res.end(JSON.stringify(result))
         } catch (error) {
-          res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
+          if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
           res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
         }
       }
     }), 'dsh-super-search: search route')
+
     webCtx.effect(() => webCtx.webServer.register({
       kind: 'exact',
       path: WORKSPACES_PATH,
-      handler: async (req, res) => {
-        const admission = webCtx.connection.admit(req)
-        if ('rejection' in admission) {
-          res.writeHead(admission.rejection, { 'content-type': 'text/plain; charset=utf-8' })
-          res.end(admission.rejection === 401 ? 'unauthorized' : 'forbidden')
-          return
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!admitted(req, res, peer)) return
+        try {
+          await index.refresh()
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+          res.end(JSON.stringify({ workspaces: index.workspaces() }))
+        } catch (error) {
+          if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
         }
-        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(JSON.stringify({ workspaces: index.workspaces() }))
       }
     }), 'dsh-super-search: workspaces route')
   })
